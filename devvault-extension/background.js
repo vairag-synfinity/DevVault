@@ -7,16 +7,24 @@ export const LOCK_CHOICES=[1,5,15,30,60,120,240], DEFAULT_LOCK=15;
 async function lockMinutes(){const n=Number((await L.get('lockMinutes')).lockMinutes);return LOCK_CHOICES.includes(n)?n:DEFAULT_LOCK;}
 const lockTTL=async()=>await lockMinutes()*60*1000;
 const C=chrome.storage.sync;
-const ready=Promise.all([C?.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'}),L.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'}),S.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'})]);
+// Restrict storage to extension pages and the service worker. Retried on failure instead of being
+// cached once: a single rejected call used to leave every later request failing until the service
+// worker restarted, which looked like "DevVault stopped working until I reloaded the page".
+let ready=null;
+function init(){if(!ready)ready=Promise.all([C?.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'}),L.setAccessLevel?.({accessLevel:'TRUSTED_CONTEXTS'}),S.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'})]).catch(e=>{ready=null;throw e;});return ready;}
 let queue=Promise.resolve();
-function serial(fn){const p=queue.then(()=>ready).then(fn);queue=p.catch(()=>{});return p;}
+function serial(fn){const p=queue.then(init).then(fn);queue=p.catch(()=>{});return p;}
 async function lock(){await S.clear();await chrome.alarms.clear('vault-lock');}
 async function session(touch=false){let {session}=await S.get('session');if(!session||session.expires<=Date.now()){if(session)await lock();return null;}if(touch){session.expires=Date.now()+await lockTTL();await S.set({session});await chrome.alarms.create('vault-lock',{when:session.expires});}return session;}
 async function unlock(raw){const expires=Date.now()+await lockTTL();await S.set({session:{raw,expires}});await chrome.alarms.create('vault-lock',{when:expires});}
 async function load(s){const {vault}=await L.get('vault');if(!vault)throw Error('Set up DevVault first');return {vault,items:await open(s.raw,vault.blob)};}
 async function write(s,vault,items){await L.set({vault:{...vault,blob:await seal(s.raw,items)}});}
 const meta = ({id,site,username,updatedAt})=>({id,site,username,updatedAt});
-function pageSite(m,sender){const i=identity(m.href,m.title);if(!sender.tab||sender.frameId!==0||new URL(sender.url).origin!==i.origin|| (new URL(sender.url).pathname.replace(/\/+$/, '')||'/')!==i.path)throw Error('Invalid page');return i;}
+// The origin must match the tab Chrome sees, which is what stops a page claiming another site's
+// identity. The pathname is deliberately not compared: it plays no part in matching since 0.3.0,
+// and while a page is navigating or an SPA has just pushed state, the tab URL and the href the
+// content script reports legitimately differ — which used to reject the save with 'Invalid page'.
+function pageSite(m,sender){const i=identity(m.href,m.title);if(!sender.tab||sender.frameId!==0||new URL(sender.url).origin!==i.origin)throw Error('Invalid page');return i;}
 function extensionPage(sender){return sender.url?.split(/[?#]/)[0]===chrome.runtime.getURL('popup.html');}
 async function handle(m,sender){
  if(!m || sender.id!==chrome.runtime.id)throw Error('Unauthorized');
@@ -84,3 +92,13 @@ async function handle(m,sender){
 chrome.runtime.onMessage.addListener((m,sender,reply)=>{serial(()=>handle(m,sender)).then(result=>reply({ok:true,...result}),e=>reply({ok:false,error:e.message||'Unexpected error'}));return true;});
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='vault-lock')serial(()=>session()).catch(()=>{});});
 chrome.tabs.onRemoved.addListener(id=>serial(()=>S.remove(`pending:${id}`)).catch(()=>{}));
+// Reloading or updating the extension detaches the content script from pages that are already
+// open, so DevVault appeared dead on them until each tab was reloaded by hand. Re-inject into
+// matching tabs instead. content.js guards against running twice in the same frame.
+async function reinject(){
+ try{const tabs=await chrome.tabs.query({url:['http://*/*','https://*/*']});
+  for(const t of tabs){if(t.id==null)continue;
+   try{await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:false},files:['content.js']});}catch{}}
+ }catch{}
+}
+chrome.runtime.onInstalled?.addListener(()=>{if(chrome.scripting&&chrome.tabs?.query)reinject();});

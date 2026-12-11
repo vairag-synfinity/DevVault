@@ -1,4 +1,4 @@
-# DevVault — Project Password Manager (v0.5.0)
+# DevVault — Project Password Manager (v0.6.0)
 
 An unpacked Chrome Manifest V3 extension for development accounts that share the same URL, on localhost or a remote development host. No npm install, build, server, or cloud account required for local use. Optional Chrome Sync uses Chrome’s account infrastructure.
 
@@ -53,6 +53,19 @@ Custom shield-and-keyhole icon in `icons/`, with PNG sizes for Chrome toolbar, e
 - **Team sharing:** All logins → select accounts → Share selected. Use a separate strong passphrase and communicate it via a separate channel. Recipients import the encrypted JSON into their own vault. No live shared database, revocation, user roles or company access controls.
 - **Cloud snapshots:** Settings → Enable Chrome Sync snapshots → Upload. Manual upload replaces the previous snapshot. Restore imports missing entries and never overwrites existing matching entries. Requires Chrome Sync enabled, the same Chrome account and extension ID. Maximum serialized snapshot size including key: 8192 bytes; larger vaults must use file backup. Disabling the feature does not remove the remote copy; use Delete cloud copy. Chrome manages remote delivery and deletion. No automatic synchronization or conflict resolution.
 - **Verification:** Automated tests cover the original matching and encryption, mocked background messaging, manual add/edit, backup, sharing, rotation and sync snapshot workflows. Actual browser UI, remote Chrome Sync and store review have not been verified. Use disposable development credentials until security review.
+
+## Version 0.6.0 — Reliability: no more reloading the page
+
+Four distinct causes of "it works, then it randomly doesn't until I reload the page":
+
+- **Saves were rejected while the page was navigating.** The service worker compared the pathname Chrome had for the tab against the one the content script reported, and threw `Invalid page` when they differed — which is the normal state during a page transition or just after a single-page app pushes state, exactly when a save is captured. The pathname has played no part in matching since 0.3.0, so the check is removed. The **origin** is still compared, so a page still cannot claim another site's identity, and subframes are still excluded.
+- **Reloading or updating the extension left open tabs dead.** Chrome detaches the content script from pages that are already open, so DevVault did nothing on them until each tab was reloaded by hand. The service worker now re-injects itself into matching tabs on install and update. This needs the new `scripting` permission and declared host permissions; `content.js` guards against running twice in one frame.
+- **A single failed storage initialization broke everything until the worker restarted.** The access-level setup was cached as one promise, so if it ever rejected, every later request rejected too. It is now retried on the next request.
+- **Failures were silent.** Suggestions returned nothing and said nothing on any error. DevVault now shows the reason on the page, including "Extension unavailable; reload this page" when the content script has been orphaned by an extension reload.
+
+Permissions: adds `scripting`, and declares `http://*/*` and `https://*/*` as host permissions. Chrome already requested all-site access for the content script in 0.5.0, so the prompt is not materially wider, but **you must approve it again after updating**.
+
+Vault format, encryption, matching and the auto-lock setting are unchanged. Testing: 19 automated tests, including the navigating-tab save, origin enforcement and subframe exclusion.
 
 ## Version 0.5.0 — Any HTTP or HTTPS host
 

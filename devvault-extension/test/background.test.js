@@ -48,6 +48,26 @@ test('master password rotation retains data and rejects old password',async()=>{
  assert((await send(ui,'change-master',{oldPassword:'test-master-password',newPassword:'new-master-password'})).ok);assert.equal((await send(ui,'status')).unlocked,false);
  assert.equal((await send(ui,'unlock',{password:'test-master-password'})).ok,false);assert((await send(ui,'unlock',{password:'new-master-password'})).ok);assert.equal((await send(ui,'list')).items.length,3);
 });
+test('a navigating tab can still save, but a foreign origin cannot',async()=>{
+ const title='Project One — Login',href='http://localhost:3000/login';
+ const cred={href,title,username:'race@example.test',password:'race-pw'};
+ // While the page navigates away, or after an SPA pushes state, Chrome's tab URL and the href the
+ // content script reports differ. That must not block the save: the path is not part of matching.
+ for(const url of ['http://localhost:3000/dashboard','http://localhost:3000/login/step2','http://localhost:3000/']){
+  const tab={id:'test-extension',url,frameId:0,tab:{id:21}};
+  const cap=await send(tab,'capture',cred);assert(cap.pending,'capture must survive tab URL '+url);
+  assert((await send(tab,'dismiss',{token:cap.pending.token})).ok);
+  assert((await send(tab,'suggest',{href,title})).ok,'suggest must survive tab URL '+url);
+ }
+ // The origin is still enforced, so a page cannot claim another site's identity.
+ for(const url of ['http://evil.example.test/login','https://localhost:3000/login','http://localhost:3001/login']){
+  const tab={id:'test-extension',url,frameId:0,tab:{id:21}};
+  assert.equal((await send(tab,'capture',cred)).ok,false,url+' must be refused');
+  assert.equal((await send(tab,'suggest',{href,title})).ok,false,url+' must be refused');
+ }
+ // Subframes stay excluded.
+ assert.equal((await send({id:'test-extension',url:href,frameId:3,tab:{id:21}},'capture',cred)).ok,false);
+});
 test('auto-lock timeout is configurable, validated and applied immediately',async()=>{
  const cfg=await send(ui,'lock-config');assert.equal(cfg.minutes,15);assert.equal(cfg.default,15);assert.deepEqual(cfg.choices,[1,5,15,30,60,120,240]);
  // Only offered values are accepted: no disabling the lock, no absurd window, no injection.

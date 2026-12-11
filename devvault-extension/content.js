@@ -1,5 +1,8 @@
 (()=>{
 'use strict';
+// The service worker re-injects this file after the extension is reloaded or updated, so a frame
+// that already has a live copy must not register a second set of listeners.
+if(window.__devvaultLoaded)return;window.__devvaultLoaded=true;
 const api=async(type,args={})=>{try{return await chrome.runtime.sendMessage({type,...args});}catch{return {ok:false,error:'Extension unavailable; reload this page.'};}};
 const context=()=>({href:location.href,title:document.title});
 const key=()=>location.origin+location.pathname+'\n'+document.title.trim().replace(/\s+/g,' ').toLowerCase();
@@ -50,7 +53,11 @@ function showNotice(title,text){hideNotice();noticeUI=panel('notice');Object.ass
 function reposition(){if(!suggestion||!focusPair)return;const el=focusPair.anchor;if(!visible(el)){hideSuggestions();return;}const r=el.getBoundingClientRect(), h=suggestion.host.getBoundingClientRect().height||120;Object.assign(suggestion.host.style,{left:Math.max(8,Math.min(r.left,innerWidth-308))+'px',top:Math.max(8,r.bottom+h+12<innerHeight?r.bottom+5:r.top-h-5)+'px'});}
 function setValue(el,v){const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;setter.call(el,v);el.dispatchEvent(new Event('input',{bubbles:true,composed:true}));el.dispatchEvent(new Event('change',{bubbles:true}));}
 async function fill(id,pair,expected){if(key()!==expected||!visible(pair.username)||!visible(pair.password))return {ok:false,error:'Page changed; choose again.'};const r=await api('fill',{...context(),id});if(!r.ok||r.locked)return {ok:false,error:r.error||'Vault locked'};if(key()!==expected||!visible(pair.username)||!visible(pair.password))return {ok:false,error:'Page changed; choose again.'};setValue(pair.username,r.username);setValue(pair.password,r.password);hideSuggestions();return {ok:true};}
-async function suggest(pair,anchor){hideSuggestions();const rev=revision,expected=key();focusPair={...pair,anchor};if(!document.title.trim())return;const r=await api('suggest',context());if(rev!==revision||expected!==key()||!r.ok||!visible(anchor))return;if(!r.locked&&!r.items?.length)return;
+async function suggest(pair,anchor){hideSuggestions();const rev=revision,expected=key();focusPair={...pair,anchor};if(!document.title.trim())return;const r=await api('suggest',context());if(rev!==revision||expected!==key()||!visible(anchor))return;
+ // Say why nothing appeared instead of failing silently; this is what made a stale content script
+ // after an extension reload look like DevVault being randomly broken.
+ if(!r.ok){if(r.error)showNotice('DevVault could not read this page',r.error);return;}
+ if(!r.locked&&!r.items?.length)return;
  suggestion=panel('suggest');heading(suggestion,'DevVault',hideSuggestions);suggestion.div.append(node('div',document.title,'sub'));
  if(r.locked){suggestion.div.append(node('div','Unlock DevVault from the toolbar to see saved logins.','note'));}else{for(const item of r.items){suggestion.div.append(button(item.username,'account',async()=>{const result=await fill(item.id,pair,expected);if(!result.ok&&suggestion)suggestion.div.append(node('div',result.error,'note'));}));}suggestion.div.append(node('div','Matched by site and page title. Click to fill.','note'));if(insecure())suggestion.div.append(node('div',INSECURE_WARNING,'warn'));}reposition();}
 function showSave(p){if(!p||saveUI?.token===p.token)return;hideSave();hideNotice();hideSuggestions();saveUI=panel('save');saveUI.token=p.token;Object.assign(saveUI.host.style,{top:'16px',right:'16px'});const dismiss=async()=>{await api('dismiss',{token:p.token});hideSave();};heading(saveUI,p.update?'Update password?':'Save password?',dismiss);saveUI.div.append(node('div',p.site.displayTitle+' · '+p.site.origin+p.site.path,'sub'),node('div',p.username,'sub'));const row=node('div','','buttons');row.append(button('Not now','',dismiss),button(p.update?'Update':'Save','primary',async()=>{const r=await api('save',{token:p.token});if(r.ok&&r.saved){hideSave();}else if(saveUI){saveUI.div.append(node('div',r.error||'Vault locked or request expired.','note'));}}));saveUI.div.append(row,node('div','Save locally in your encrypted vault. Verify the login succeeded.','note'));if(insecure())saveUI.div.append(node('div',INSECURE_WARNING,'warn'));}
