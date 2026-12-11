@@ -9,7 +9,15 @@ export function identity(href, title) {
   if (!normalized || normalized.length > 500) throw Error('A stable page title is required');
   return {origin:u.origin, path:u.pathname.replace(/\/+$/, '') || '/', title:normalized, displayTitle:String(title).trim().slice(0,500)};
 }
-export const same = (a,b) => a.origin===b.origin && a.path===b.path && a.title===b.title;
+// Match scope: scheme + hostname, deliberately excluding the port. A dev project keeps its
+// identity when it moves from localhost:3000 to localhost:3020. Derived from the stored origin
+// so vaults written by earlier versions match without migration. Returns null when the origin is
+// unreadable, and same() treats null as "never matches" rather than "matches anything".
+export function scope(site){try{const u=new URL(site?.origin);return `${u.protocol}//${u.hostname}`;}catch{return null;}}
+// Identity is scheme + hostname + normalized title. Port and pathname are ignored, so one project
+// is one entry across ports and login paths. Hostname is still a hard boundary: a credential saved
+// on localhost is never offered to a remote site, and titles alone never cross hostnames.
+export const same = (a,b) => {const s=scope(a);return !!s && s===scope(b) && !!a?.title && a.title===b?.title;};
 export async function derive(password,salt){
   const base=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);
   return [...new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:new Uint8Array(salt),iterations:ITERATIONS},base,256))];

@@ -61,7 +61,7 @@ async function handle(m,sender){
  const site=pageSite(m,sender);const s=await session(m.type==='fill'||m.type==='capture');if(!s)return {locked:true};
  const {items}=await load(s);const matches=items.filter(x=>same(x.site,site));
  if(m.type==='suggest')return {items:matches.map(meta)};
- if(m.type==='fill'){const x=matches.find(x=>x.id===m.id);if(!x)throw Error('No matching login for this URL and title');return {username:x.username,password:x.password};}
+ if(m.type==='fill'){const x=matches.find(x=>x.id===m.id);if(!x)throw Error('No matching login for this site and page title');return {username:x.username,password:x.password};}
  if(m.type==='capture'){
   if(typeof m.username!=='string'||typeof m.password!=='string'||!m.username.trim()||!m.password||m.username.length>2048||m.password.length>4096)throw Error('Invalid login');
   const existing=matches.find(x=>x.username===m.username);if(existing?.password===m.password)return {alreadySaved:true};
