@@ -1,6 +1,6 @@
-# DevVault — Project Password Manager (v0.4.0)
+# DevVault — Project Password Manager (v0.5.0)
 
-An unpacked Chrome Manifest V3 extension for development accounts that share the same localhost URL. No npm install, build, server, or cloud account required for local use. Optional Chrome Sync uses Chrome’s account infrastructure.
+An unpacked Chrome Manifest V3 extension for development accounts that share the same URL, on localhost or a remote development host. No npm install, build, server, or cloud account required for local use. Optional Chrome Sync uses Chrome’s account infrastructure.
 
 ## Installation
 1. Extract the ZIP to a permanent folder.
@@ -23,7 +23,8 @@ The page title is therefore what distinguishes one project from another. Use dis
 Scheme and hostname remain hard boundaries, which is what limits the damage of a title collision. `localhost` and `127.0.0.1` are distinct hosts; `http` and `https` are distinct schemes. A credential saved on localhost is never offered to a remote site, and a credential saved on a remote site is never offered to another host. Within one hostname, however, titles are website-controlled and not cryptographic identities: a page that can set its own title can present itself as any project on that same host.
 
 ## Scope and security
-- Only HTTPS and HTTP on localhost/127.0.0.1 are supported. The extension runs in top-level pages only. The browser will ask for broad HTTPS site access so automatic detection can work; restrict site access in extension settings if you only need development sites.
+- **HTTP and HTTPS are both supported, on any host.** Other schemes are rejected, because `file:`, `chrome:`, `data:` and `blob:` pages have no usable origin to identify a project by. The extension runs in top-level pages only. The browser will ask for access to all sites so automatic detection can work; restrict site access in extension settings if you only need specific development hosts.
+- **Plain HTTP is insecure by nature.** On an `http://` page other than localhost, anything DevVault fills, and anything you type and save, crosses the network readable by anyone on the path, and an attacker who can spoof DNS or the network can serve a fake `http://` page to collect it. DevVault shows a warning on the suggestion panel, the save prompt and the popup's Current site view for such pages, but it cannot make them safe. Credentials saved over HTTPS are never offered on the `http://` version of the same host, so a spoofed plaintext page cannot harvest them. Use disposable development credentials on plain-HTTP hosts, and prefer HTTPS or an SSH tunnel to localhost for anything that matters.
 - AES-256-GCM encrypted local vault with random IVs and PBKDF2-SHA256 (600,000 iterations, random salt). All saved credential data, including account names, is encrypted at rest. The unlocked key is in trusted extension session storage; content scripts do not have direct storage access. Pending capture is encrypted in session storage and expires after 2 minutes. No plaintext passwords are sent to a remote service by DevVault. Optional Chrome Sync uploads only the encrypted snapshot. Once deliberately filled, the website can read those fields, as with normal autofill.
 - No plaintext vault export or master password recovery. Encrypted file backup/import, password rotation, selected-account sharing, and optional manual Chrome Sync snapshots are included. Removing the extension can delete your saved vault. The source is unaudited; use dummy/development accounts only until independently reviewed.
 - Detection is based on the form, not the URL: any page with exactly one visible password field and a username, email or telephone field qualifies, whatever its path. A save prompt is offered on form submit, on a recognized login button, on Enter in either field, and as a fallback when the page navigates away or a single-page app removes the form after you typed into it. Pages with two visible password fields, such as signup or change-password forms, are deliberately ignored, as are fields marked `autocomplete="new-password"`. Does not guarantee detection of custom widgets, multi-step logins, cross-origin iframes, shadow-root forms, passkeys or SSO. It detects a login attempt, not whether the server accepted credentials; confirm success yourself before saving. Save prompts can survive same-origin navigation, subject to timing and expiry. It does not save credentials while locked.
@@ -52,6 +53,21 @@ Custom shield-and-keyhole icon in `icons/`, with PNG sizes for Chrome toolbar, e
 - **Team sharing:** All logins → select accounts → Share selected. Use a separate strong passphrase and communicate it via a separate channel. Recipients import the encrypted JSON into their own vault. No live shared database, revocation, user roles or company access controls.
 - **Cloud snapshots:** Settings → Enable Chrome Sync snapshots → Upload. Manual upload replaces the previous snapshot. Restore imports missing entries and never overwrites existing matching entries. Requires Chrome Sync enabled, the same Chrome account and extension ID. Maximum serialized snapshot size including key: 8192 bytes; larger vaults must use file backup. Disabling the feature does not remove the remote copy; use Delete cloud copy. Chrome manages remote delivery and deletion. No automatic synchronization or conflict resolution.
 - **Verification:** Automated tests cover the original matching and encryption, mocked background messaging, manual add/edit, backup, sharing, rotation and sync snapshot workflows. Actual browser UI, remote Chrome Sync and store review have not been verified. Use disposable development credentials until security review.
+
+## Version 0.5.0 — Any HTTP or HTTPS host
+
+DevVault previously ignored plain HTTP everywhere except localhost and 127.0.0.1, so a remote development server such as `http://ec2-…compute.amazonaws.com/login` got no suggestions and no save prompt at all — the content script was never even injected there, which is why nothing appeared, not even an error.
+
+Both `http://` and `https://` are now supported on **any** host. Schemes with no usable origin — `file:`, `chrome:`, `data:`, `blob:`, `about:` — are still rejected, since a project identity cannot be derived from them. Browser-internal pages remain uninjectable regardless.
+
+**This is a deliberate reduction in safety, requested for remote development servers.** On a plain-HTTP page, a filled or typed password crosses the network in cleartext, and anyone able to spoof DNS or the network path can serve a fake `http://` page to collect it. Two mitigations are in place:
+
+- A warning appears on the suggestion panel, on the save prompt, and in the popup's Current site view whenever the page is remote plain HTTP.
+- Scheme stays part of the project identity, so a credential saved on `https://host` is never offered on `http://host`. A spoofed plaintext page cannot harvest an HTTPS credential.
+
+Chrome will now ask for access to all sites rather than all HTTPS sites. Narrow it per host in the extension's site-access settings if you prefer. Existing vault entries, format, encryption and matching are unchanged; no migration is needed. For anything beyond disposable development accounts, serve the host over HTTPS or tunnel it to localhost over SSH instead.
+
+Testing: 18 automated tests, including acceptance of remote plain-HTTP hosts, rejection of origin-less schemes, and proof that HTTP and HTTPS identities stay separate.
 
 ## Version 0.4.0 — Reliable save prompts and a configurable auto-lock
 

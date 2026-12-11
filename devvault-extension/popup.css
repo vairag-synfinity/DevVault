@@ -54,6 +54,7 @@ nav .selected:hover:not(:disabled) { border-bottom-color: #86a8f3; }
 .site strong, .site small { display: block; }
 .site strong { font-size: 13px; font-weight: 650; margin-bottom: 3px; }
 .site small, .muted { color: var(--muted); font-size: 11px; }
+.site small.warn { color: #ffcf8f; margin-top: 7px; padding: 6px 8px; border: 1px solid #6d5325; border-radius: 5px; background: #2a2217; }
 .toolbar, .actions, .sectionhead, #shareBar { display: flex; align-items: center; gap: 8px; }
 .actions { flex-wrap: wrap; }
 .actions input { flex: 1; }

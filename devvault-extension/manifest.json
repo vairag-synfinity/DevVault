@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "DevVault \u2014 Project Password Manager",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Project-aware password autofill, encrypted backups and optional Chrome sync. Created by VAIRAG-DEV.",
   "minimum_chrome_version": "102",
   "permissions": [
@@ -26,8 +26,7 @@
     {
       "matches": [
         "https://*/*",
-        "http://localhost/*",
-        "http://127.0.0.1/*"
+        "http://*/*"
       ],
       "js": [
         "content.js"

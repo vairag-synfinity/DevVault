@@ -4,7 +4,10 @@ export const random = n => [...crypto.getRandomValues(new Uint8Array(n))];
 export const normalizeTitle = t => String(t || '').trim().replace(/\s+/g, ' ').toLowerCase();
 export function identity(href, title) {
   const u = new URL(href);
-  if (!(u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost','127.0.0.1'].includes(u.hostname)))) throw Error('Unsupported site');
+  // http and https are accepted on any host, including remote plain-HTTP dev servers. Other
+  // schemes (file:, chrome:, data:, blob:) have no usable origin, so no project identity can be
+  // derived from them. On a plain-HTTP site the credential crosses the network in cleartext.
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw Error('Unsupported site');
   const normalized = normalizeTitle(title);
   if (!normalized || normalized.length > 500) throw Error('A stable page title is required');
   return {origin:u.origin, path:u.pathname.replace(/\/+$/, '') || '/', title:normalized, displayTitle:String(title).trim().slice(0,500)};
