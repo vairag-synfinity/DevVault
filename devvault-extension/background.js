@@ -1,0 +1,76 @@
+import {strong,credential,mergeItems,encodeVault,makeShare,decodeBackup} from './transfer.js';
+import {random,derive,seal,open,identity,same} from './vault.js';
+const L=chrome.storage.local,S=chrome.storage.session, TTL=15*60*1000,PENDING_TTL=2*60*1000;
+const C=chrome.storage.sync;
+const ready=Promise.all([C?.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'}),L.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'}),S.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'})]);
+let queue=Promise.resolve();
+function serial(fn){const p=queue.then(()=>ready).then(fn);queue=p.catch(()=>{});return p;}
+async function lock(){await S.clear();await chrome.alarms.clear('vault-lock');}
+async function session(touch=false){let {session}=await S.get('session');if(!session||session.expires<=Date.now()){if(session)await lock();return null;}if(touch){session.expires=Date.now()+TTL;await S.set({session});await chrome.alarms.create('vault-lock',{when:session.expires});}return session;}
+async function unlock(raw){await S.set({session:{raw,expires:Date.now()+TTL}});await chrome.alarms.create('vault-lock',{when:Date.now()+TTL});}
+async function load(s){const {vault}=await L.get('vault');if(!vault)throw Error('Set up DevVault first');return {vault,items:await open(s.raw,vault.blob)};}
+async function write(s,vault,items){await L.set({vault:{...vault,blob:await seal(s.raw,items)}});}
+const meta = ({id,site,username,updatedAt})=>({id,site,username,updatedAt});
+function pageSite(m,sender){const i=identity(m.href,m.title);if(!sender.tab||sender.frameId!==0||new URL(sender.url).origin!==i.origin|| (new URL(sender.url).pathname.replace(/\/+$/, '')||'/')!==i.path)throw Error('Invalid page');return i;}
+function extensionPage(sender){return sender.url?.split(/[?#]/)[0]===chrome.runtime.getURL('popup.html');}
+async function handle(m,sender){
+ if(!m || sender.id!==chrome.runtime.id)throw Error('Unauthorized');
+ const ui=extensionPage(sender), tab=sender.tab?.id, pendingKey=`pending:${tab}`;
+ if(m.type==='status'){return {initialized:!!(await L.get('vault')).vault,unlocked:!!await session()};}
+ if(['setup','unlock','lock','list','delete','detail','upsert','backup','import','change-master','share','sync-status','sync-enable','sync-push','sync-pull','sync-clear'].includes(m.type)){
+  if(!ui)throw Error('Extension popup required');
+  if(m.type==='lock'){await lock();return {};}
+  if(m.type==='setup'||m.type==='unlock'){
+   const {vault}=await L.get('vault');if(typeof m.password!=='string'||m.password.length>1024)throw Error('Invalid master password');
+   if(m.type==='setup') {if(vault)throw Error('Vault already exists');if(m.password.length<12)throw Error('Use at least 12 characters');const salt=random(16),raw=await derive(m.password,salt);await L.set({vault:{version:1,salt,blob:await seal(raw,[])}});await unlock(raw);}
+   else {if(!vault)throw Error('Set up the vault first');const raw=await derive(m.password,vault.salt);try{await open(raw,vault.blob);}catch{throw Error('Incorrect master password');}await unlock(raw);}
+   return {};
+  }
+  const s=await session(true);if(!s)throw Error('Vault locked');const {vault,items}=await load(s);
+  if(m.type==='list')return {items:items.map(meta)};
+  if(m.type==='detail'){const entry=items.find(x=>x.id===m.id);if(!entry)throw Error('Login not found');return {entry};}
+  if(m.type==='upsert'){const v=credential(m.entry);const old=items.find(x=>x.id===m.entry.id);if(m.entry.id&&!old)throw Error('Login not found');if(items.some(x=>x.id!==old?.id&&same(x.site,v.site)&&x.username===v.username))throw Error('This account already exists. Edit the existing login.');const entry={...v,id:old?.id||crypto.randomUUID(),updatedAt:Date.now()};await write(s,vault,[...items.filter(x=>x.id!==entry.id),entry]);return {};}
+  if(m.type==='backup')return {file:encodeVault(vault)};
+  if(m.type==='import'||m.type==='sync-pull'){
+    if(m.type==='sync-pull'&&!(await L.get('syncEnabled')).syncEnabled)throw Error('Enable cloud sync first');
+    const file=m.type==='import'?m.file:(await C.get('devvaultSnapshot')).devvaultSnapshot;
+    if(!file)throw Error('No cloud snapshot available.');const incoming=await decodeBackup(file,m.password);const result=mergeItems(items,incoming);await write(s,vault,result.items);return {added:result.added,skipped:result.skipped};
+  }
+  if(m.type==='change-master'){strong(m.newPassword);if(typeof m.oldPassword!=='string'||m.oldPassword.length>1024)throw Error('Invalid master password');try{await open(await derive(m.oldPassword,vault.salt),vault.blob);}catch{throw Error('Incorrect current master password');}const salt=random(16),raw=await derive(m.newPassword,salt);await L.set({vault:{version:1,salt,blob:await seal(raw,items)}});await lock();return {};}
+  if(m.type==='share'){if(!Array.isArray(m.ids)||!m.ids.length)throw Error('Select at least one account');const selected=items.filter(x=>m.ids.includes(x.id));if(selected.length!==new Set(m.ids).size)throw Error('Account not found');return {file:await makeShare(selected,m.password)};}
+  if(m.type==='sync-status')return {enabled:!!(await L.get('syncEnabled')).syncEnabled,available:!!C};
+  if(m.type==='sync-enable'){if(!C)throw Error('Cloud storage unavailable');await L.set({syncEnabled:m.enabled===true});return {};}
+  if(m.type==='sync-clear'){if(!C)throw Error('Cloud storage unavailable');await C.remove('devvaultSnapshot');return {};}
+  if(m.type==='sync-push'){if(!C||!(await L.get('syncEnabled')).syncEnabled)throw Error('Enable cloud sync first');const file=encodeVault(vault);if(new TextEncoder().encode('devvaultSnapshot'+JSON.stringify(file)).length>8192)throw Error('Vault exceeds the 8 KB cloud snapshot limit. Use an encrypted file backup.');await C.set({devvaultSnapshot:file});return {};}
+
+  if(m.type==='delete'){await write(s,vault,items.filter(x=>x.id!==m.id));return {};}
+ }
+ if(!sender.tab||sender.frameId!==0)throw Error('Page context required');
+ if(m.type==='pending'||m.type==='dismiss'||m.type==='save'){
+  const s=await session(m.type==='save');if(!s)return {locked:true};
+  const pending=(await S.get(pendingKey))[pendingKey];if(!pending)return {};
+  if(pending.expires<=Date.now()){await S.remove(pendingKey);return {};}
+  const p=await open(s.raw,pending.blob);if(new URL(sender.url).origin!==p.site.origin)return {};
+  if(m.type==='pending')return {pending:{token:p.token,site:p.site,username:p.username,update:p.update}};
+  if(m.token!==p.token)throw Error('Expired save request');
+  if(m.type==='dismiss'){await S.remove(pendingKey);return {};}
+  const {vault,items}=await load(s);const existing=items.find(x=>same(x.site,p.site)&&x.username===p.username);
+  const entry={id:existing?.id||crypto.randomUUID(),site:p.site,username:p.username,password:p.password,updatedAt:Date.now()};
+  await write(s,vault,[...items.filter(x=>x.id!==entry.id),entry]);await S.remove(pendingKey);return {saved:true};
+ }
+ const site=pageSite(m,sender);const s=await session(m.type==='fill'||m.type==='capture');if(!s)return {locked:true};
+ const {items}=await load(s);const matches=items.filter(x=>same(x.site,site));
+ if(m.type==='suggest')return {items:matches.map(meta)};
+ if(m.type==='fill'){const x=matches.find(x=>x.id===m.id);if(!x)throw Error('No matching login for this URL and title');return {username:x.username,password:x.password};}
+ if(m.type==='capture'){
+  if(typeof m.username!=='string'||typeof m.password!=='string'||!m.username.trim()||!m.password||m.username.length>2048||m.password.length>4096)throw Error('Invalid login');
+  const existing=matches.find(x=>x.username===m.username);if(existing?.password===m.password)return {alreadySaved:true};
+  const previous=(await S.get(pendingKey))[pendingKey];if(previous?.expires>Date.now()){const p=await open(s.raw,previous.blob);if(same(p.site,site)&&p.username===m.username&&p.password===m.password)return {pending:{token:p.token,site:p.site,username:p.username,update:p.update}};}
+  const p={token:crypto.randomUUID(),site,username:m.username,password:m.password,update:!!existing};
+  await S.set({[pendingKey]:{expires:Date.now()+PENDING_TTL,blob:await seal(s.raw,p)}});return {pending:{token:p.token,site,username:p.username,update:p.update}};
+ }
+ throw Error('Unknown action');
+}
+chrome.runtime.onMessage.addListener((m,sender,reply)=>{serial(()=>handle(m,sender)).then(result=>reply({ok:true,...result}),e=>reply({ok:false,error:e.message||'Unexpected error'}));return true;});
+chrome.alarms.onAlarm.addListener(a=>{if(a.name==='vault-lock')serial(()=>session()).catch(()=>{});});
+chrome.tabs.onRemoved.addListener(id=>serial(()=>S.remove(`pending:${id}`)).catch(()=>{}));

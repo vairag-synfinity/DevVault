@@ -1,0 +1,52 @@
+# DevVault — Project Password Manager (v0.2.6)
+
+An unpacked Chrome Manifest V3 extension for development accounts that share the same localhost URL. No npm install, build, server, or cloud account required for local use. Optional Chrome Sync uses Chrome’s account infrastructure.
+
+## Installation
+1. Extract the ZIP to a permanent folder.
+2. Open `chrome://extensions` in Chrome (or `edge://extensions` in Edge).
+3. Enable Developer mode, choose **Load unpacked**, and select the extracted `devvault-extension` folder containing `manifest.json`.
+4. Pin DevVault in the browser toolbar. Open its popup and create a unique master password of 12+ characters. Do not reuse a site's password. The master password cannot be recovered.
+5. Reload any already-open login tabs. For initial testing, disable competing browser/password-manager autofill if it covers the DevVault suggestions.
+
+## How to use
+- With the vault unlocked, type a username and password into a conventional login form and sign in normally. Choose **Save** in the DevVault prompt only if the login is correct. Choose **Not now** to discard the request.
+- On subsequent visits to the same URL and page title, click a username or password field; choose an account from DevVault's suggestions. It fills the fields but never submits the form.
+- The toolbar's **Current site** view lists only exact matches; **All logins** supports search, editing, deletion and selecting accounts for sharing. Use **+ Add** to manually create an account. Changing a saved password and signing in offers **Update**.
+- Lock manually in the toolbar. It also locks after 15 minutes without explicit vault activity, and when the browser session ends. Unlock before signing in if you want a save prompt.
+
+## Project identification
+Matching uses scheme + hostname + port + normalized pathname + normalized document.title. Titles are case-insensitive and whitespace-normalized; trailing path slashes are ignored. Query parameters and URL fragments are ignored, so do not use those alone to distinguish projects. Use distinct, stable page titles such as `Project One — Login` and `Project Two — Login`. Identical URL and title cannot distinguish projects. An unstable title or different login path will require a separate save. Titles are website-controlled, not cryptographic identities.
+
+## Scope and security
+- Only HTTPS and HTTP on localhost/127.0.0.1 are supported. The extension runs in top-level pages only. The browser will ask for broad HTTPS site access so automatic detection can work; restrict site access in extension settings if you only need development sites.
+- AES-256-GCM encrypted local vault with random IVs and PBKDF2-SHA256 (600,000 iterations, random salt). All saved credential data, including account names, is encrypted at rest. The unlocked key is in trusted extension session storage; content scripts do not have direct storage access. Pending capture is encrypted in session storage and expires after 2 minutes. No plaintext passwords are sent to a remote service by DevVault. Optional Chrome Sync uploads only the encrypted snapshot. Once deliberately filled, the website can read those fields, as with normal autofill.
+- No plaintext vault export or master password recovery. Encrypted file backup/import, password rotation, selected-account sharing, and optional manual Chrome Sync snapshots are included. Removing the extension can delete your saved vault. The source is unaudited; use dummy/development accounts only until independently reviewed.
+- Supports conventional single-password login forms and some SPA login buttons. Does not guarantee detection of custom widgets, multi-step logins, cross-origin iframes, shadow-root forms, passkeys or SSO. It detects a login attempt, not whether the server accepted credentials; confirm success yourself before saving. Save prompts can survive same-origin navigation, subject to timing and expiry. It does not save credentials while locked.
+
+## Verification
+Run `npm test` with Node.js 22+ (no dependencies) for matching, crypto, and mocked service-worker workflow tests. `node --check background.js`, `node --check content.js`, and `node --check popup.js` check syntax. Browser end-to-end verification is still required: the Chromium environment used to generate the ZIP could not initialize the unpacked extension service worker. Do not treat the tests as an independent security audit.
+
+### Manual acceptance test
+1. Open a local login page titled `Project A — Login` at `http://localhost:3000/login`. Unlock DevVault, sign in with a disposable development account, choose Save.
+2. Reload and focus the email field. Check that only Project A is suggested and that clicking it fills both fields.
+3. Stop A and run a different project on the exact same URL with title `Project B — Login`. Verify that A's login is not offered. Save B's account and reload; verify B alone is suggested.
+4. Switch back to A and repeat. Change a dummy password to test Update. Lock the vault and verify that autofill no longer works.
+
+Files: `manifest.json`, `background.js`, `content.js`, `vault.js`, `popup.html`, `popup.css`, `popup.js`, and tests. Plain JS, HTML, CSS; no external libraries.
+
+## Branding (v0.1.1)
+Custom shield-and-keyhole icon in `icons/`, with PNG sizes for Chrome toolbar, extension management, and popup. The SVG master is included.
+
+## Vault tools — Created by VAIRAG-DEV
+- **Update:** extract into the existing unpacked extension directory (the one Chrome already loads), then click Reload. Do not remove the extension or change its ID, or the local vault may be lost. Existing vault format remains compatible. Export an encrypted backup before updating. Delete the obsolete update.js file from the extension directory, if present.
+- **Backup:** Settings → Export vault. Keep the encrypted JSON and the master password used at export time. To restore, unlock or create a local vault, Settings → Import file, select the JSON, enter its original password. Imports add missing entries only; exact URL/title/username duplicates are skipped, including if the password differs.
+- **Master password:** Settings → Change master password. This re-encrypts the local vault and locks it. Previously exported or synced copies retain the old passphrase; delete or replace them separately.
+- **Team sharing:** All logins → select accounts → Share selected. Use a separate strong passphrase and communicate it via a separate channel. Recipients import the encrypted JSON into their own vault. No live shared database, revocation, user roles or company access controls.
+- **Cloud snapshots:** Settings → Enable Chrome Sync snapshots → Upload. Manual upload replaces the previous snapshot. Restore imports missing entries and never overwrites existing matching entries. Requires Chrome Sync enabled, the same Chrome account and extension ID. Maximum serialized snapshot size including key: 8192 bytes; larger vaults must use file backup. Disabling the feature does not remove the remote copy; use Delete cloud copy. Chrome manages remote delivery and deletion. No automatic synchronization or conflict resolution.
+- **Verification:** Automated tests cover the original matching and encryption, mocked background messaging, manual add/edit, backup, sharing, rotation and sync snapshot workflows. Actual browser UI, remote Chrome Sync and store review have not been verified. Use disposable development credentials until security review.
+
+## Version 0.2.6 — Maintenance release
+Retains the v0.2.5 graphite interface, vault format, matching, encryption, backup/restore, manual credential management, optional Chrome Sync snapshots and encrypted file sharing. Removes the ZIP update panel, ZIP parser, native messaging permission, native updater endpoints and companion from the distribution. No Python, companion, signing key or build step is required. Future updates are applied manually in the original installation folder or through Chrome's official store update mechanism if published. Previously installed native companions are not automatically unregistered; the extension no longer calls them. Existing backup files should be retained. The old companion can be removed separately if it is no longer needed.
+
+Testing: automated tests cover core workflows and rejection of retired native updater requests. Full installed-browser tests and independent security review remain pending.
