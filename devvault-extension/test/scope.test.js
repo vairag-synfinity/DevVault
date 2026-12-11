@@ -9,7 +9,7 @@ test('a project keeps its identity across ports and login paths',()=>{
  assert(same(id('http://localhost:3000/login',T),id('http://localhost:8080/auth/sign-in',T)));
  assert(same(id('https://app.example.test/login',T),id('https://app.example.test:8443/account/login',T)));
  // Title normalization still applies across ports.
- assert(same(id('http://localhost:3000/login','  PROJECT ONE   —   Login '),id('http://localhost:3020/login',T)));
+ assert(same(id('http://localhost:3000/login','  PROJECT   ONE   —   Login '),id('http://localhost:3020/login',T)));
 });
 
 test('hostname and scheme remain hard boundaries',()=>{
