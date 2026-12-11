@@ -25,9 +25,10 @@ main { padding: 0 16px 16px; min-height: 180px; max-height: 476px; overflow: aut
 h2 { font-size: 14px; line-height: 1.4; font-weight: 650; margin: 0 0 5px; }
 p { margin: 4px 0 12px; color: var(--muted); }
 label { display: block; margin: 13px 0 5px; font-size: 12px; font-weight: 550; }
-input { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 6px; padding: 9px 10px; min-height: 36px; background: var(--input); color: var(--text); font: inherit; }
+input, select { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 6px; padding: 9px 10px; min-height: 36px; background: var(--input); color: var(--text); font: inherit; }
 input::placeholder { color: #969da8; opacity: 1; }
-input:focus { border-color: var(--focus); outline: 1px solid var(--focus); }
+input:focus, select:focus { border-color: var(--focus); outline: 1px solid var(--focus); }
+select { cursor: pointer; color-scheme: dark; }
 button:focus-visible, input[type=checkbox]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 input[type=checkbox] { width: 15px; height: 15px; min-height: 15px; margin: 0; flex: none; accent-color: var(--accent); cursor: pointer; }
 input[type=file] { padding: 4px; font-size: 12px; cursor: pointer; }

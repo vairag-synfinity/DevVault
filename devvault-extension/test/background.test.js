@@ -48,6 +48,34 @@ test('master password rotation retains data and rejects old password',async()=>{
  assert((await send(ui,'change-master',{oldPassword:'test-master-password',newPassword:'new-master-password'})).ok);assert.equal((await send(ui,'status')).unlocked,false);
  assert.equal((await send(ui,'unlock',{password:'test-master-password'})).ok,false);assert((await send(ui,'unlock',{password:'new-master-password'})).ok);assert.equal((await send(ui,'list')).items.length,3);
 });
+test('auto-lock timeout is configurable, validated and applied immediately',async()=>{
+ const cfg=await send(ui,'lock-config');assert.equal(cfg.minutes,15);assert.equal(cfg.default,15);assert.deepEqual(cfg.choices,[1,5,15,30,60,120,240]);
+ // Only offered values are accepted: no disabling the lock, no absurd window, no injection.
+ for(const bad of [0,-5,7,99999,null,undefined,Infinity,NaN,'abc',{},[],'60; DROP'])assert.equal((await send(ui,'set-lock',{minutes:bad})).ok,false,JSON.stringify(bad)+' must be rejected');
+ assert.equal((await send(ui,'lock-config')).minutes,15,'a rejected value must not be stored');
+ // A numeric string is coerced then checked against the allow-list, and stored as a number.
+ assert.equal((await send(ui,'set-lock',{minutes:'30'})).minutes,30);assert.equal((await send(ui,'lock-config')).minutes,30);
+ assert((await send(ui,'set-lock',{minutes:15})).ok);
+ const before=(await session.get('session')).session.expires;
+ assert.equal((await send(ui,'set-lock',{minutes:60})).minutes,60);
+ const after=(await session.get('session')).session.expires;
+ assert(after>before,'the open session must be extended immediately, not only at next unlock');
+ assert(Math.abs(after-(Date.now()+60*60*1000))<5000,'expiry must reflect the new timeout');
+ assert.equal((await send(ui,'lock-config')).minutes,60);
+ // The shorter end of the range must apply to a fresh unlock too.
+ assert((await send(ui,'set-lock',{minutes:1})).ok);assert((await send(ui,'lock')).ok);
+ assert((await send(ui,'unlock',{password:'new-master-password'})).ok);
+ const fresh=(await session.get('session')).session.expires;
+ assert(Math.abs(fresh-(Date.now()+60*1000))<5000,'unlock must use the configured timeout');
+ // A corrupted stored value falls back to the default instead of never locking.
+ await local.set({lockMinutes:0});assert.equal((await send(ui,'lock-config')).minutes,15);
+ assert((await send(ui,'set-lock',{minutes:15})).ok);
+ // Reading or changing the setting requires the popup and an unlocked vault.
+ assert.equal((await send(page,'lock-config')).ok,false);assert.equal((await send(page,'set-lock',{minutes:60})).ok,false);
+ assert((await send(ui,'lock')).ok);assert.equal((await send(ui,'set-lock',{minutes:60})).ok,false);
+ assert((await send(ui,'unlock',{password:'new-master-password'})).ok);
+ assert.equal((await send(ui,'lock-config')).minutes,15,'a locked-vault attempt must not change the setting');
+});
 test('retired updater commands cannot contact a native host or change the vault',async()=>{
  const before=await local.get('vault');let called=false;chrome.runtime.sendNativeMessage=async()=>{called=true;throw Error('Native host must not be called');};
  for(const type of ['native-status','native-verify','native-apply']){

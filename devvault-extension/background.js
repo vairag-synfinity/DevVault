@@ -1,13 +1,18 @@
 import {strong,credential,mergeItems,encodeVault,makeShare,decodeBackup} from './transfer.js';
 import {random,derive,seal,open,identity,same} from './vault.js';
-const L=chrome.storage.local,S=chrome.storage.session, TTL=15*60*1000,PENDING_TTL=2*60*1000;
+const L=chrome.storage.local,S=chrome.storage.session, PENDING_TTL=2*60*1000;
+// Auto-lock timeout, configurable in Settings. Only these values are accepted, so a stored value
+// cannot disable locking or set an absurd window; anything unrecognized falls back to the default.
+export const LOCK_CHOICES=[1,5,15,30,60,120,240], DEFAULT_LOCK=15;
+async function lockMinutes(){const n=Number((await L.get('lockMinutes')).lockMinutes);return LOCK_CHOICES.includes(n)?n:DEFAULT_LOCK;}
+const lockTTL=async()=>await lockMinutes()*60*1000;
 const C=chrome.storage.sync;
 const ready=Promise.all([C?.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'}),L.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'}),S.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'})]);
 let queue=Promise.resolve();
 function serial(fn){const p=queue.then(()=>ready).then(fn);queue=p.catch(()=>{});return p;}
 async function lock(){await S.clear();await chrome.alarms.clear('vault-lock');}
-async function session(touch=false){let {session}=await S.get('session');if(!session||session.expires<=Date.now()){if(session)await lock();return null;}if(touch){session.expires=Date.now()+TTL;await S.set({session});await chrome.alarms.create('vault-lock',{when:session.expires});}return session;}
-async function unlock(raw){await S.set({session:{raw,expires:Date.now()+TTL}});await chrome.alarms.create('vault-lock',{when:Date.now()+TTL});}
+async function session(touch=false){let {session}=await S.get('session');if(!session||session.expires<=Date.now()){if(session)await lock();return null;}if(touch){session.expires=Date.now()+await lockTTL();await S.set({session});await chrome.alarms.create('vault-lock',{when:session.expires});}return session;}
+async function unlock(raw){const expires=Date.now()+await lockTTL();await S.set({session:{raw,expires}});await chrome.alarms.create('vault-lock',{when:expires});}
 async function load(s){const {vault}=await L.get('vault');if(!vault)throw Error('Set up DevVault first');return {vault,items:await open(s.raw,vault.blob)};}
 async function write(s,vault,items){await L.set({vault:{...vault,blob:await seal(s.raw,items)}});}
 const meta = ({id,site,username,updatedAt})=>({id,site,username,updatedAt});
@@ -17,7 +22,7 @@ async function handle(m,sender){
  if(!m || sender.id!==chrome.runtime.id)throw Error('Unauthorized');
  const ui=extensionPage(sender), tab=sender.tab?.id, pendingKey=`pending:${tab}`;
  if(m.type==='status'){return {initialized:!!(await L.get('vault')).vault,unlocked:!!await session()};}
- if(['setup','unlock','lock','list','delete','detail','upsert','backup','import','change-master','share','sync-status','sync-enable','sync-push','sync-pull','sync-clear'].includes(m.type)){
+ if(['setup','unlock','lock','list','delete','detail','upsert','backup','import','change-master','share','sync-status','sync-enable','sync-push','sync-pull','sync-clear','lock-config','set-lock'].includes(m.type)){
   if(!ui)throw Error('Extension popup required');
   if(m.type==='lock'){await lock();return {};}
   if(m.type==='setup'||m.type==='unlock'){
@@ -38,6 +43,11 @@ async function handle(m,sender){
   }
   if(m.type==='change-master'){strong(m.newPassword);if(typeof m.oldPassword!=='string'||m.oldPassword.length>1024)throw Error('Invalid master password');try{await open(await derive(m.oldPassword,vault.salt),vault.blob);}catch{throw Error('Incorrect current master password');}const salt=random(16),raw=await derive(m.newPassword,salt);await L.set({vault:{version:1,salt,blob:await seal(raw,items)}});await lock();return {};}
   if(m.type==='share'){if(!Array.isArray(m.ids)||!m.ids.length)throw Error('Select at least one account');const selected=items.filter(x=>m.ids.includes(x.id));if(selected.length!==new Set(m.ids).size)throw Error('Account not found');return {file:await makeShare(selected,m.password)};}
+  if(m.type==='lock-config')return {minutes:await lockMinutes(),choices:LOCK_CHOICES,default:DEFAULT_LOCK};
+  if(m.type==='set-lock'){const n=Number(m.minutes);if(!LOCK_CHOICES.includes(n))throw Error('Choose a supported auto-lock timeout');
+   await L.set({lockMinutes:n});
+   // Apply to the open session immediately rather than only from the next unlock.
+   const expires=Date.now()+n*60*1000;await S.set({session:{...s,expires}});await chrome.alarms.create('vault-lock',{when:expires});return {minutes:n};}
   if(m.type==='sync-status')return {enabled:!!(await L.get('syncEnabled')).syncEnabled,available:!!C};
   if(m.type==='sync-enable'){if(!C)throw Error('Cloud storage unavailable');await L.set({syncEnabled:m.enabled===true});return {};}
   if(m.type==='sync-clear'){if(!C)throw Error('Cloud storage unavailable');await C.remove('devvaultSnapshot');return {};}

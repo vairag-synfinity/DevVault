@@ -12,8 +12,11 @@ function findPair(root=document,preferred){
  inputs.sort((a,b)=>rank(b)-rank(a));const username=preferred&&inputs.includes(preferred)&&rank(preferred)>=rank(inputs[0])?preferred:inputs[0];
  return username?{username,password}:null;
 }
+// Label text that marks a button as the one submitting a login, for apps whose login control is not
+// a real submit button. Widened beyond log in / sign in, which missed Continue, Next and similar.
+const LOGIN_TEXT=/\b(log[ -]?in|login|sign[ -]?in|signin|log[ -]?on|continue|submit|next|proceed|access|authenticate|verify|unlock|enter)\b/i;
 function pairFor(el){if(!(el instanceof HTMLInputElement))return null;const p=findPair(el.form||document,el);return p&&(el===p.username||el===p.password)?p:null;}
-let suggestion,saveUI,focusPair,revision=0,lastKey=key(),lastCapture=0;
+let suggestion,saveUI,noticeUI,focusPair,revision=0,lastKey=key(),lastCapture=0,typed=false,snapshot=null;
 const style=`:host{all:initial;position:fixed;z-index:2147483647;font:13px/1.45 system-ui,sans-serif;color:#edf0f4;color-scheme:dark}
 *{box-sizing:border-box}
 .panel{background:#202328;border:1px solid #41464f;border-radius:8px;padding:12px;box-shadow:0 6px 20px #0005;width:300px;max-width:calc(100vw - 20px);font:13px/1.45 system-ui,sans-serif;color:#edf0f4;max-height:calc(100vh - 32px);overflow:auto;scrollbar-width:thin;scrollbar-color:#484d56 transparent}
@@ -37,22 +40,45 @@ function button(text,cls,fn){const b=node('button',text,cls);b.type='button';b.a
 function heading(ui,text,close){const h=node('div','','head');h.append(node('span',text),button('×','close',close));ui.div.append(h);}
 function hideSuggestions(){revision++;suggestion?.host.remove();suggestion=null;}
 function hideSave(){saveUI?.host.remove();saveUI=null;}
+function hideNotice(){noticeUI?.host.remove();noticeUI=null;}
+// Shown when a login was detected but no save prompt can be offered, so the attempt is not silent.
+function showNotice(title,text){hideNotice();noticeUI=panel('notice');Object.assign(noticeUI.host.style,{top:'16px',right:'16px'});heading(noticeUI,title,hideNotice);noticeUI.div.append(node('div',text,'note'));}
 function reposition(){if(!suggestion||!focusPair)return;const el=focusPair.anchor;if(!visible(el)){hideSuggestions();return;}const r=el.getBoundingClientRect(), h=suggestion.host.getBoundingClientRect().height||120;Object.assign(suggestion.host.style,{left:Math.max(8,Math.min(r.left,innerWidth-308))+'px',top:Math.max(8,r.bottom+h+12<innerHeight?r.bottom+5:r.top-h-5)+'px'});}
 function setValue(el,v){const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;setter.call(el,v);el.dispatchEvent(new Event('input',{bubbles:true,composed:true}));el.dispatchEvent(new Event('change',{bubbles:true}));}
 async function fill(id,pair,expected){if(key()!==expected||!visible(pair.username)||!visible(pair.password))return {ok:false,error:'Page changed; choose again.'};const r=await api('fill',{...context(),id});if(!r.ok||r.locked)return {ok:false,error:r.error||'Vault locked'};if(key()!==expected||!visible(pair.username)||!visible(pair.password))return {ok:false,error:'Page changed; choose again.'};setValue(pair.username,r.username);setValue(pair.password,r.password);hideSuggestions();return {ok:true};}
 async function suggest(pair,anchor){hideSuggestions();const rev=revision,expected=key();focusPair={...pair,anchor};if(!document.title.trim())return;const r=await api('suggest',context());if(rev!==revision||expected!==key()||!r.ok||!visible(anchor))return;if(!r.locked&&!r.items?.length)return;
  suggestion=panel('suggest');heading(suggestion,'DevVault',hideSuggestions);suggestion.div.append(node('div',document.title,'sub'));
- if(r.locked){suggestion.div.append(node('div','Unlock DevVault from the toolbar to see saved logins.','note'));}else{for(const item of r.items){suggestion.div.append(button(item.username,'account',async()=>{const result=await fill(item.id,pair,expected);if(!result.ok&&suggestion)suggestion.div.append(node('div',result.error,'note'));}));}suggestion.div.append(node('div','Matched by URL and page title. Click to fill.','note'));}reposition();}
-function showSave(p){if(!p||saveUI?.token===p.token)return;hideSave();hideSuggestions();saveUI=panel('save');saveUI.token=p.token;Object.assign(saveUI.host.style,{top:'16px',right:'16px'});const dismiss=async()=>{await api('dismiss',{token:p.token});hideSave();};heading(saveUI,p.update?'Update password?':'Save password?',dismiss);saveUI.div.append(node('div',p.site.displayTitle+' · '+p.site.origin+p.site.path,'sub'),node('div',p.username,'sub'));const row=node('div','','buttons');row.append(button('Not now','',dismiss),button(p.update?'Update':'Save','primary',async()=>{const r=await api('save',{token:p.token});if(r.ok&&r.saved){hideSave();}else if(saveUI){saveUI.div.append(node('div',r.error||'Vault locked or request expired.','note'));}}));saveUI.div.append(row,node('div','Save locally in your encrypted vault. Verify the login succeeded.','note'));}
+ if(r.locked){suggestion.div.append(node('div','Unlock DevVault from the toolbar to see saved logins.','note'));}else{for(const item of r.items){suggestion.div.append(button(item.username,'account',async()=>{const result=await fill(item.id,pair,expected);if(!result.ok&&suggestion)suggestion.div.append(node('div',result.error,'note'));}));}suggestion.div.append(node('div','Matched by site and page title. Click to fill.','note'));}reposition();}
+function showSave(p){if(!p||saveUI?.token===p.token)return;hideSave();hideNotice();hideSuggestions();saveUI=panel('save');saveUI.token=p.token;Object.assign(saveUI.host.style,{top:'16px',right:'16px'});const dismiss=async()=>{await api('dismiss',{token:p.token});hideSave();};heading(saveUI,p.update?'Update password?':'Save password?',dismiss);saveUI.div.append(node('div',p.site.displayTitle+' · '+p.site.origin+p.site.path,'sub'),node('div',p.username,'sub'));const row=node('div','','buttons');row.append(button('Not now','',dismiss),button(p.update?'Update':'Save','primary',async()=>{const r=await api('save',{token:p.token});if(r.ok&&r.saved){hideSave();}else if(saveUI){saveUI.div.append(node('div',r.error||'Vault locked or request expired.','note'));}}));saveUI.div.append(row,node('div','Save locally in your encrypted vault. Verify the login succeeded.','note'));}
 async function checkPending(){const r=await api('pending');if(r.ok&&r.pending)showSave(r.pending);}
-function capture(pair){if(!pair||!pair.username.value.trim()||!pair.password.value||!document.title.trim())return;if(Date.now()-lastCapture<250)return;lastCapture=Date.now();const payload={...context(),username:pair.username.value,password:pair.password.value};api('capture',payload).then(r=>{if(r.pending)showSave(r.pending);});}
+function captureValues(username,password){if(!username?.trim()||!password)return;
+ if(Date.now()-lastCapture<250)return;lastCapture=Date.now();
+ // A login was detected, so never fail silently: every outcome below explains itself.
+ if(!document.title.trim()){showNotice('Cannot save this login','DevVault identifies a project by its page title, and this page has none. Give the page a stable title, then sign in again.');return;}
+ api('capture',{...context(),username,password}).then(r=>{
+  if(r.pending)showSave(r.pending);
+  else if(r.locked)showNotice('DevVault is locked','Unlock DevVault from the toolbar, then sign in again to save this login. The password you just typed was not stored.');
+  else if(!r.ok&&r.error)showNotice('Could not save this login',r.error);});}
+function capture(pair){if(pair)captureValues(pair.username.value,pair.password.value);}
 document.addEventListener('focusin',e=>{const p=pairFor(e.target);if(p)suggest(p,e.target);else if(e.target?.dataset?.devvault===undefined)hideSuggestions();},true);
 document.addEventListener('pointerdown',e=>{if(suggestion&&!e.composedPath().includes(suggestion.host)&&e.target!==focusPair?.anchor)hideSuggestions();},true);
 document.addEventListener('submit',e=>{if(e.isTrusted)capture(findPair(e.target));},true);
-document.addEventListener('click',e=>{if(!e.isTrusted)return;const b=e.target instanceof Element?e.target.closest('button,input[type=submit],[role=button]'):null;if(!b)return;const text=(b.textContent||b.value||'')+' '+(b.getAttribute('aria-label')||'');if(b.type==='submit'&&b.form){capture(findPair(b.form));}else if(/\b(log[ -]?in|sign[ -]?in|log[ -]?on)\b/i.test(text)){capture(findPair(b.form||document));}},true);
-document.addEventListener('keydown',e=>{if(e.key==='Escape')hideSuggestions();if(e.isTrusted&&e.key==='Enter'&&e.target instanceof HTMLInputElement){const p=pairFor(e.target);if(p)capture(p);}},true);
+document.addEventListener('click',e=>{if(!e.isTrusted)return;const b=e.target instanceof Element?e.target.closest('button,input[type=submit],input[type=button],[role=button],a'):null;if(!b)return;
+ const text=[b.textContent,b.value,b.getAttribute('aria-label'),b.getAttribute('title'),b.name,b.id].filter(Boolean).join(' ');
+ if(b.type==='submit'&&b.form){capture(findPair(b.form));}else if(LOGIN_TEXT.test(text)){capture(findPair(b.form||document));}},true);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){hideSuggestions();hideNotice();}if(e.isTrusted&&e.key==='Enter'&&e.target instanceof HTMLInputElement){const p=pairFor(e.target);if(p)capture(p);}},true);
 window.addEventListener('scroll',reposition,true);window.addEventListener('resize',reposition);
+// Remember what the user typed into a login pair. Only trusted input counts, so values DevVault
+// filled itself never trigger a capture. Used by the two navigation fallbacks below.
+document.addEventListener('input',e=>{if(!e.isTrusted)return;const p=pairFor(e.target);if(!p)return;typed=true;snapshot={username:p.username.value,password:p.password.value};},true);
+// Fallback 1: the page is going away. Covers logins submitted by a control DevVault cannot
+// recognize, and forms with no submit event at all. The prompt appears on the next page.
+window.addEventListener('pagehide',()=>{if(typed)capture(findPair());},true);
 chrome.runtime.onMessage.addListener((m,sender,reply)=>{if(sender.id!==chrome.runtime.id)return;if(m.type==='page-context'){reply({...context(),hasLogin:!!findPair()});return;}if(m.type==='popup-fill'){const p=findPair();if(!p){reply({ok:false,error:'No supported login form found'});return;}fill(m.id,p,key()).then(reply);return true;}if(m.type==='refresh'){hideSuggestions();const p=pairFor(document.activeElement);if(p)suggest(p,document.activeElement);checkPending();reply({ok:true});}});
-setInterval(()=>{const k=key();if(k!==lastKey){lastKey=k;hideSuggestions();const p=pairFor(document.activeElement);if(p)suggest(p,document.activeElement);checkPending();}},400);
+setInterval(()=>{const k=key();if(k!==lastKey){lastKey=k;hideSuggestions();hideNotice();
+ // Fallback 2: a single-page app routed away and took the login form with it, so no unload fired.
+ // Only when the form is actually gone, otherwise a title change mid-typing would capture early.
+ if(snapshot&&!findPair()){const s=snapshot;snapshot=null;captureValues(s.username,s.password);}
+ const p=pairFor(document.activeElement);if(p)suggest(p,document.activeElement);checkPending();}},400);
 checkPending();setTimeout(checkPending,700);
 })();
