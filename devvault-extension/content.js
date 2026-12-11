@@ -68,7 +68,9 @@ function captureValues(username,password){if(!username?.trim()||!password)return
  if(!document.title.trim()){showNotice('Cannot save this login','DevVault identifies a project by its page title, and this page has none. Give the page a stable title, then sign in again.');return;}
  api('capture',{...context(),username,password}).then(r=>{
   if(r.pending)showSave(r.pending);
-  else if(r.locked)showNotice('DevVault is locked','Unlock DevVault from the toolbar, then sign in again to save this login. The password you just typed was not stored.');
+  else if(r.locked)showNotice('DevVault is locked',r.held
+   ?'Unlock DevVault from the toolbar within 2 minutes and the save prompt will appear for this login. Nothing is written to disk until you choose Save.'
+   :'Unlock DevVault from the toolbar, then sign in again to save this login. The password you just typed was not stored.');
   else if(!r.ok&&r.error)showNotice('Could not save this login',r.error);});}
 function capture(pair){if(pair)captureValues(pair.username.value,pair.password.value);}
 document.addEventListener('focusin',e=>{const p=pairFor(e.target);if(p)suggest(p,e.target);else if(e.target?.dataset?.devvault===undefined)hideSuggestions();},true);

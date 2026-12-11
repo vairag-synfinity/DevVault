@@ -17,10 +17,17 @@ export function identity(href, title) {
 // so vaults written by earlier versions match without migration. Returns null when the origin is
 // unreadable, and same() treats null as "never matches" rather than "matches anything".
 export function scope(site){try{const u=new URL(site?.origin);return `${u.protocol}//${u.hostname}`;}catch{return null;}}
-// Identity is scheme + hostname + normalized title. Port and pathname are ignored, so one project
-// is one entry across ports and login paths. Hostname is still a hard boundary: a credential saved
-// on localhost is never offered to a remote site, and titles alone never cross hostnames.
-export const same = (a,b) => {const s=scope(a);return !!s && s===scope(b) && !!a?.title && a.title===b?.title;};
+// Accepts a full URL or a bare "scheme://host" and reduces it to a comparable scheme + hostname.
+// Returns null for anything else, so a malformed stored value can never widen a match.
+export function normalizeHost(value){try{const u=new URL(String(value));return (u.protocol==='http:'||u.protocol==='https:')?`${u.protocol}//${u.hostname}`:null;}catch{return null;}}
+// Every scheme+host an entry is valid on: its own, plus any the user explicitly linked to it.
+// site.hosts is how one project deployed to several hosts — localhost and a remote dev server —
+// shares a single credential, without loosening matching for anything the user did not link.
+export const hostsOf = site => {const s=scope(site);const extra=Array.isArray(site?.hosts)?site.hosts.map(normalizeHost).filter(Boolean):[];return [...new Set([...(s?[s]:[]),...extra])];};
+// Identity is normalized title + any one shared scheme+host. Port and pathname are ignored, so one
+// project is one entry across ports and login paths. Hosts remain a hard boundary: matching needs
+// an explicit host in common, so a title alone never reaches a host the user did not link.
+export const same = (a,b) => {if(!a?.title||a.title!==b?.title)return false;const A=hostsOf(a),B=hostsOf(b);return A.some(h=>B.includes(h));};
 export async function derive(password,salt){
   const base=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);
   return [...new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:new Uint8Array(salt),iterations:ITERATIONS},base,256))];

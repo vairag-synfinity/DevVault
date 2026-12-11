@@ -96,6 +96,63 @@ test('auto-lock timeout is configurable, validated and applied immediately',asyn
  assert((await send(ui,'unlock',{password:'new-master-password'})).ok);
  assert.equal((await send(ui,'lock-config')).minutes,15,'a locked-vault attempt must not change the setting');
 });
+test('one login can be linked to a second host, and a locked capture waits for unlock',async()=>{
+ const title='Linked Project — Login';
+ const home={id:'test-extension',url:'http://localhost:4000/login',frameId:0,tab:{id:31}};
+ const live={id:'test-extension',url:'http://dev.example.test/login',frameId:0,tab:{id:32}};
+ const other={id:'test-extension',url:'https://unrelated.example.test/login',frameId:0,tab:{id:33}};
+ const at=(t,path='/login')=>({href:new URL(path,t.url).href,title});
+ // Save on localhost only.
+ const cap=await send(home,'capture',{...at(home),username:'dev@example.test',password:'linked-pw'});
+ assert((await send(home,'save',{token:cap.pending.token})).saved);
+ const id=(await send(ui,'list')).items.find(x=>x.username==='dev@example.test').id;
+ assert.equal((await send(live,'suggest',at(live))).items.length,0,'a different host must not match yet');
+ // Link the remote host to that same login.
+ const linked=await send(ui,'add-host',{id,url:'http://dev.example.test/login'});
+ assert.deepEqual(linked.hosts.sort(),['http://dev.example.test','http://localhost']);
+ assert.equal((await send(live,'suggest',at(live))).items.length,1,'the linked host must now match');
+ const livePort={id:'test-extension',url:'http://dev.example.test:9999/x',frameId:0,tab:{id:32}};
+ assert.equal((await send(livePort,'suggest',{href:'http://dev.example.test:9999/x',title})).items.length,1,'port stays ignored on a linked host');
+ assert.equal((await send(live,'fill',{...at(live),id})).password,'linked-pw');
+ assert.equal((await send(home,'suggest',at(home))).items.length,1,'the original host must keep working');
+ assert.equal((await send(other,'suggest',at(other))).items.length,0,'an unlinked host must not match');
+ assert.equal((await send(ui,'list')).items.filter(x=>x.site.title==='linked project — login').length,1,'still one entry, not two');
+ // Linking is validated and cannot be driven from a page.
+ assert.equal((await send(ui,'add-host',{id,url:'file:///etc/passwd'})).ok,false);
+ assert.equal((await send(ui,'add-host',{id,url:'not a url'})).ok,false);
+ assert.equal((await send(ui,'add-host',{id:'missing',url:'http://x.example.test'})).ok,false);
+ assert.equal((await send(live,'add-host',{id,url:'http://evil.example.test'})).ok,false,'a page must not link hosts');
+ // Unlinking works, and the original host cannot be removed.
+ assert.equal((await send(ui,'remove-host',{id,host:'http://localhost'})).ok,false);
+ assert.deepEqual((await send(ui,'remove-host',{id,host:'http://dev.example.test'})).hosts,['http://localhost']);
+ assert.equal((await send(live,'suggest',at(live))).items.length,0,'unlinking must stop matching');
+ // Links survive an encrypted backup round trip.
+ assert((await send(ui,'add-host',{id,url:'http://dev.example.test'})).ok);
+ const {file}=await send(ui,'backup');assert((await send(ui,'delete',{id})).ok);
+ assert.equal((await send(ui,'import',{file,password:'new-master-password'})).added,1);
+ assert.equal((await send(live,'suggest',at(live))).items.length,1,'imported entry must keep its linked host');
+ const restored=(await send(ui,'list')).items.find(x=>x.username==='dev@example.test').id;
+ // A capture while locked is held in memory and becomes a save prompt on unlock.
+ assert((await send(ui,'lock')).ok);
+ const whileLocked=await send(live,'capture',{...at(live),username:'held@example.test',password:'held-pw'});
+ assert.equal(whileLocked.locked,true);assert.equal(whileLocked.held,true,'the capture must be held');
+ assert.equal((await send(live,'pending')).pending,undefined,'nothing may be readable while locked');
+ assert((await send(ui,'unlock',{password:'new-master-password'})).ok);
+ const prompt=(await send(live,'pending')).pending;
+ assert(prompt,'unlocking must produce the held save prompt');
+ assert.equal(prompt.username,'held@example.test');
+ assert((await send(live,'save',{token:prompt.token})).saved);
+ assert.equal((await send(live,'detail',{id:(await send(ui,'list')).items.find(x=>x.username==='held@example.test').id})).ok,false);
+ // Locking deliberately discards anything still held.
+ assert((await send(ui,'lock')).ok);
+ assert.equal((await send(live,'capture',{...at(live),username:'dropped@example.test',password:'x'})).held,true);
+ assert((await send(ui,'unlock',{password:'new-master-password'})).ok);
+ assert((await send(ui,'lock')).ok);
+ assert((await send(ui,'unlock',{password:'new-master-password'})).ok);
+ assert.equal((await send(live,'pending')).pending,undefined,'a manual lock must drop held captures');
+ assert((await send(ui,'delete',{id:restored})).ok);
+ assert((await send(ui,'delete',{id:(await send(ui,'list')).items.find(x=>x.username==='held@example.test').id})).ok);
+});
 test('retired updater commands cannot contact a native host or change the vault',async()=>{
  const before=await local.get('vault');let called=false;chrome.runtime.sendNativeMessage=async()=>{called=true;throw Error('Native host must not be called');};
  for(const type of ['native-status','native-verify','native-apply']){
